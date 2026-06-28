@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StarPath — Connect the Constellations</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #080814; font-family: system-ui, sans-serif; overflow: hidden; height: 100vh; }
+
+  /* ─── Sky ─── */
+  #sky { position: absolute; inset: 0; }
+  #constellation-lines { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+
+  /* ─── Stars ─── */
+  .star { position: absolute; border-radius: 50%; cursor: pointer; transition: transform 0.18s, box-shadow 0.2s; z-index: 10; }
+  .star:hover { transform: scale(2.4) !important; }
+  .star.connected { box-shadow: 0 0 10px 3px #ffe082; }
+  .star.pulse { animation: starPulse 1.5s ease-in-out infinite; }
+  .star.shake { animation: shake 0.35s ease-out; }
+  .star.start-hint { animation: startHint 1.8s ease-in-out infinite; }
+
+  @keyframes starPulse { 0%,100%{box-shadow:0 0 8px 2px #ffe082} 50%{box-shadow:0 0 22px 9px #fff9c4} }
+  @keyframes twinkle { 0%,100%{opacity:1} 50%{opacity:0.3} }
+  @keyframes unlockFlash { 0%{opacity:0;transform:scale(0.8)} 30%{opacity:1;transform:scale(1.05)} 100%{opacity:1;transform:scale(1)} }
+  @keyframes shimmer { 0%,100%{opacity:0.6} 50%{opacity:1} }
+  @keyframes barAnim { 0%,100%{height:3px} 50%{height:14px} }
+  @keyframes shake {
+    0%{transform:scale(1.4) translateX(0)}
+    20%{transform:scale(1.4) translateX(-6px)}
+    40%{transform:scale(1.4) translateX(6px)}
+    60%{transform:scale(1.4) translateX(-4px)}
+    80%{transform:scale(1.4) translateX(4px)}
+    100%{transform:scale(1.4) translateX(0)}
+  }
+  @keyframes startHint {
+    0%,100%{box-shadow:0 0 8px 3px rgba(255,255,180,0.5)}
+    50%{box-shadow:0 0 20px 8px rgba(255,255,180,0.9)}
+  }
+  @keyframes bannerIn { from{opacity:0;transform:translateX(-50%) translateY(-10px)} to{opacity:1;transform:translateX(-50%) translateY(0)} }
+  @keyframes bannerOut { from{opacity:1} to{opacity:0} }
+  @keyframes fadeInUp { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:translateY(0)} }
+
+  /* ─── Feedback Banner ─── */
+  #feedback-banner {
+    position: absolute; top: 70px; left: calc(50% - 160px);
+    background: rgba(20,10,50,0.92);
+    border: 1px solid rgba(255,100,100,0.35);
+    border-radius: 24px; padding: 10px 22px;
+    font-size: 13px; color: #ffb0b0;
+    z-index: 200; pointer-events: none;
+    display: none; white-space: nowrap;
+    backdrop-filter: blur(12px);
+    letter-spacing: 0.03em;
+  }
+  #feedback-banner.show { display: block; animation: bannerIn 0.25s ease-out; }
+
+  /* ─── Panel ─── */
+  #panel {
+    position: absolute; right: 0; top: 0; bottom: 0; width: 320px;
+    background: linear-gradient(160deg, rgba(8,6,28,0.97) 0%, rgba(18,12,48,0.97) 100%);
+    border-left: 1px solid rgba(255,255,255,0.07);
+    display: flex; flex-direction: column; z-index: 100;
+    backdrop-filter: blur(12px);
+  }
+  #panel-header {
+    padding: 20px 20px 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+  }
+  #panel-titles { flex: 1; min-width: 0; }
+  #panel-title { font-size: 20px; font-weight: 500; color: #f0e8ff; letter-spacing: 0.04em; }
+  #panel-sub { font-size: 11px; color: rgba(200,180,255,0.45); margin-top: 3px; letter-spacing: 0.07em; text-transform: uppercase; }
+  #new-btn {
+    flex-shrink: 0; background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 14px;
+    padding: 5px 12px; font-size: 11px; color: rgba(200,180,255,0.55);
+    cursor: pointer; transition: background 0.2s, color 0.2s; white-space: nowrap;
+    letter-spacing: 0.04em;
+  }
+  #new-btn:hover { background: rgba(255,255,255,0.1); color: rgba(200,180,255,0.9); }
+  #panel-content { flex: 1; overflow-y: auto; padding: 20px; }
+  #panel-content::-webkit-scrollbar { width: 4px; }
+  #panel-content::-webkit-scrollbar-track { background: transparent; }
+  #panel-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+  /* ─── Panel states ─── */
+  .hint { color: rgba(200,180,255,0.4); font-size: 13px; line-height: 1.75; text-align: center; padding: 30px 10px; animation: shimmer 3s ease-in-out infinite; }
+  .constellation-card { animation: unlockFlash 0.6s ease-out forwards; }
+  .card-name { font-size: 20px; font-weight: 500; color: #f0e8ff; margin-bottom: 4px; }
+  .card-latin { font-size: 11px; color: rgba(200,180,255,0.4); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 16px; }
+  .card-art { font-size: 66px; text-align: center; margin: 8px 0 16px; filter: drop-shadow(0 0 18px rgba(200,150,255,0.4)); }
+  .section-label { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(200,180,255,0.32); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .section-label::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.05); }
+  .myth-text { font-size: 13px; line-height: 1.8; color: rgba(230,220,255,0.7); margin-bottom: 20px; }
+  .journal-entry { background: rgba(255,240,200,0.04); border: 1px solid rgba(255,220,100,0.09); border-radius: 8px; padding: 12px; margin-bottom: 20px; }
+  .journal-date { font-size: 10px; color: rgba(255,220,100,0.3); letter-spacing: 0.08em; margin-bottom: 6px; }
+  .journal-text { font-size: 12px; line-height: 1.75; color: rgba(255,240,200,0.55); }
+  .music-player { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; padding: 12px 14px; margin-bottom: 20px; display: flex; align-items: center; gap: 12px; }
+  .play-btn { width: 32px; height: 32px; border-radius: 50%; background: rgba(200,150,255,0.13); border: 1px solid rgba(200,150,255,0.28); color: #d8b4ff; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.2s; flex-shrink: 0; }
+  .play-btn:hover { background: rgba(200,150,255,0.25); }
+  .music-info { flex: 1; min-width: 0; }
+  .music-title { font-size: 12px; color: rgba(230,220,255,0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .music-mood { font-size: 10px; color: rgba(200,180,255,0.32); margin-top: 2px; }
+  .music-bars { display: flex; align-items: flex-end; gap: 2px; height: 16px; }
+  .bar { width: 3px; background: rgba(200,150,255,0.4); border-radius: 1px; }
+  .progress-ring { margin-bottom: 18px; }
+  .progress-fill { height: 3px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
+  .progress-inner { height: 100%; background: linear-gradient(90deg, #7b4fa0, #d8b4ff); border-radius: 2px; transition: width 0.8s ease; }
+  .progress-label { font-size: 11px; color: rgba(200,180,255,0.32); margin-top: 6px; text-align: right; }
+  .next-btn { width: 100%; padding: 10px; background: rgba(200,150,255,0.1); border: 1px solid rgba(200,150,255,0.22); border-radius: 10px; color: rgba(200,180,255,0.75); font-size: 12px; cursor: pointer; transition: background 0.2s; letter-spacing: 0.04em; }
+  .next-btn:hover { background: rgba(200,150,255,0.2); color: #d8b4ff; }
+
+  /* ─── HUD ─── */
+  #star-counter {
+    position: absolute; top: 20px; left: 20px;
+    background: rgba(8,6,28,0.8); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 20px; padding: 8px 16px;
+    font-size: 14px; color: rgba(200,180,255,0.75);
+    z-index: 50; backdrop-filter: blur(8px); letter-spacing: 0.05em;
+  }
+
+  #reset-btn {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 20px; padding: 7px 18px;
+    font-size: 11px; color: rgba(200,180,255,0.35);
+    cursor: pointer; z-index: 50; transition: background 0.2s;
+    backdrop-filter: blur(8px);
+  }
+  #reset-btn:hover { background: rgba(255,255,255,0.08); color: rgba(200,180,255,0.65); }
+
+  /* ─── Intro Screen ─── */
+  #intro-screen {
+    position: fixed; inset: 0; z-index: 500;
+    background: radial-gradient(ellipse at 40% 50%, #0d0b2e 0%, #050410 100%);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+  }
+  #intro-inner {
+    max-width: 520px; width: 90%; text-align: center;
+    animation: fadeInUp 0.7s ease-out;
+  }
+  .intro-logo { font-size: 13px; letter-spacing: 0.3em; text-transform: uppercase; color: rgba(200,180,255,0.35); margin-bottom: 24px; }
+  .intro-title { font-size: 38px; font-weight: 300; color: #f0e8ff; letter-spacing: 0.06em; margin-bottom: 8px; }
+  .intro-tagline { font-size: 14px; color: rgba(200,180,255,0.45); margin-bottom: 36px; letter-spacing: 0.04em; }
+  .intro-divider { width: 40px; height: 1px; background: rgba(200,180,255,0.2); margin: 0 auto 34px; }
+  .how-to { text-align: left; margin-bottom: 30px; }
+  .how-to-title { font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(200,180,255,0.35); margin-bottom: 14px; text-align: center; }
+  .how-step { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 12px; }
+  .step-num { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(200,180,255,0.25); color: rgba(200,180,255,0.5); font-size: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+  .step-text { font-size: 13px; line-height: 1.65; color: rgba(220,210,255,0.65); }
+  .step-em { color: rgba(220,200,255,0.9); }
+
+  /* Legend */
+  .legend { display: flex; justify-content: center; gap: 24px; margin-bottom: 32px; flex-wrap: wrap; }
+  .legend-item { display: flex; align-items: center; gap: 9px; font-size: 12px; color: rgba(200,180,255,0.5); }
+  .legend-star { border-radius: 50%; flex-shrink: 0; }
+  .legend-star.lg { width: 14px; height: 14px; background: white; box-shadow: 0 0 8px 4px rgba(255,255,220,0.7); }
+  .legend-star.sm { width: 7px; height: 7px; background: rgba(200,210,255,0.7); box-shadow: 0 0 4px 2px rgba(180,200,255,0.3); }
+  .legend-star.connected-demo { width: 10px; height: 10px; background: #ffe082; box-shadow: 0 0 10px 4px rgba(255,220,80,0.6); }
+
+  .start-btn {
+    background: rgba(180,140,255,0.12); border: 1px solid rgba(180,140,255,0.3);
+    border-radius: 28px; padding: 13px 36px;
+    font-size: 14px; color: rgba(210,190,255,0.9); letter-spacing: 0.08em;
+    cursor: pointer; transition: background 0.2s, box-shadow 0.2s;
+    text-transform: uppercase;
+  }
+  .start-btn:hover { background: rgba(180,140,255,0.22); box-shadow: 0 0 30px rgba(160,120,255,0.2); }
+</style>
+</head>
+<body>
+
+<!-- ─── Intro Screen ─── -->
+<div id="intro-screen">
+  <div id="intro-inner">
+    <div class="intro-logo">✦ &nbsp; StarPath</div>
+    <div class="intro-title">Connect the Constellations</div>
+    <div class="intro-tagline">Trace the stars. Unlock the myths.</div>
+    <div class="intro-divider"></div>
+
+    <div class="how-to">
+      <div class="how-to-title">How to play</div>
+      <div class="how-step">
+        <div class="step-num">1</div>
+        <div class="step-text">One constellation appears at a time. <span class="step-em">Always begin with the brightest star</span> — it glows with a subtle pulse to guide you.</div>
+      </div>
+      <div class="how-step">
+        <div class="step-num">2</div>
+        <div class="step-text">Click stars <span class="step-em">in sequence</span>, one by one. Each correct click draws a line and lights the star gold.</div>
+      </div>
+      <div class="how-step">
+        <div class="step-num">3</div>
+        <div class="step-text">Complete the sequence to <span class="step-em">unlock the myth</span>, journal entry, and music for that constellation.</div>
+      </div>
+      <div class="how-step">
+        <div class="step-num">4</div>
+        <div class="step-text">Hit <span class="step-em">New constellation</span> (top right) any time to cycle to the next one. All 20 shuffle before repeating.</div>
+      </div>
+    </div>
+
+    <div class="how-to-title" style="margin-bottom:14px">Star guide</div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-star lg"></div> Brightest — start here</div>
+      <div class="legend-item"><div class="legend-star sm"></div> Follow-on stars</div>
+      <div class="legend-item"><div class="legend-star connected-demo"></div> Connected &amp; lit</div>
+    </div>
+
+    <button class="start-btn" onclick="startGame()">Begin Stargazing</button>
+  </div>
+</div>
+
+<!-- ─── Game UI ─── -->
+<canvas id="constellation-lines"></canvas>
+<div id="sky"></div>
+<div id="feedback-banner" id="feedback-banner"></div>
+
+<div id="star-counter">✦ StarPath</div>
+
+<button id="reset-btn" onclick="resetGame()">↺ Reset</button>
+
+<div id="panel">
+  <div id="panel-header">
+    <div id="panel-titles">
+      <div id="panel-title">Night Sky</div>
+      <div id="panel-sub">Connect the stars</div>
+    </div>
+    <button id="new-btn" onclick="nextConstellation()">New constellation ›</button>
+  </div>
+  <div id="panel-content">
+    <p class="hint">Trace the constellation by clicking each star in order — brightest star first.</p>
+  </div>
+</div>
+
+<script>
+// ─── Coordinate system ───────────────────────────────────────
+// Stars stored as [ra_hours, dec_degrees, magnitude, name]
+// Converted to screen xy via equirectangular projection centred on
+// each constellation's cRa/cDec, scaled by `scale` (degrees per half-width).
+// North = up, East = left (as on a star chart viewed from Earth).
+
+function starToScreenXY(raH, decDeg, cRa, cDec, scale) {
+  const cosDec = Math.cos(cDec * Math.PI / 180);
+  const dx = -(raH - cRa) * 15 * cosDec; // east→left
+  const dy = -(decDeg - cDec);            // north→up (invert for screen)
+  const nx = 0.5 + dx / scale;
+  const ny = 0.5 + dy / scale;
+  const PAD = 0.12;
+  const sw = SKY_W(), sh = SKY_H();
+  return {
+    x: PAD * sw + nx * sw * (1 - 2 * PAD),
+    y: PAD * sh + ny * sh * (1 - 2 * PAD)
+  };
+}
+
+function magToSize(mag) {
+  // magnitude ~-1.5 (Sirius) to ~4.5 (faint) → pixel radius 5 down to 1.5
+  const clamped = Math.max(-1.5, Math.min(4.5, mag));
+  return 5 - (clamped + 1.5) * (3.5 / 6.0);
+}
+
+// ─── Constellation Data (20 total) ───────────────────────────
+// Each star: [ra_hours, dec_degrees, magnitude, name]
+// cRa/cDec = projection centre, scale = degrees spanning ±0.5 of canvas
+const ALL_CONSTELLATIONS = [
+  // ── ORION ─────────────────────────────────────────────────
+  // Rigel is actually brightest (mag 0.18); Betelgeuse ~0.50 but variable.
+  // Shape: hourglass — Rigel+Saiph at feet, belt across middle, Betelgeuse+Bellatrix at shoulders, Meissa at head
+  {
+    id: 'orion', name: 'Orion', latin: 'The Hunter', color: '#7eb8f7', art: '🏹',
+    cRa: 5.6, cDec: 2.0, scale: 22,
+    stars: [
+      [5.242, -8.20, 0.18, 'Rigel'],        // 0 brightest — blue supergiant, right foot
+      [5.919,  7.41, 0.50, 'Betelgeuse'],   // 1 red supergiant, left shoulder
+      [5.419,  6.35, 1.64, 'Bellatrix'],    // 2 right shoulder
+      [5.796, -9.67, 2.09, 'Saiph'],        // 3 left foot
+      [5.533, -0.30, 2.23, 'Mintaka'],      // 4 belt — rightmost (west)
+      [5.603, -1.20, 1.70, 'Alnilam'],      // 5 belt — centre
+      [5.679, -1.94, 2.00, 'Alnitak'],      // 6 belt — leftmost (east)
+      [5.588,  9.93, 3.33, 'Meissa'],       // 7 head
+    ],
+    // trace: Rigel→Saiph (feet), up belt R→L, to Betelgeuse→Bellatrix shoulders, up to Meissa
+    sequence: [0, 3, 6, 5, 4, 1, 2, 7],
+    myth: 'Orion was the greatest hunter in Greek mythology. He boasted he could slay every creature on Earth — until a scorpion sent by Gaia ended his reign. Zeus immortalized him in the stars, forever chasing the Pleiades across the winter sky.',
+    music: { title: 'Celestial Hunt', mood: 'Heroic • 124 BPM' },
+    journal: 'Tonight I found the Hunter again, low on the horizon. Rigel blazes blue-white at his foot — the true brightest of the group at magnitude 0.18. The red glow of Betelgeuse marks the opposite shoulder, a dying supergiant that could go supernova any millennium now.'
+  },
+  // ── URSA MAJOR / BIG DIPPER ───────────────────────────────
+  // Bowl: Dubhe(top-right), Merak(bottom-right), Phecda(bottom-left), Megrez(top-left/handle join)
+  // Handle curves away: Alioth (brightest), Mizar, Alkaid (tip)
+  {
+    id: 'ursa_major', name: 'Ursa Major', latin: 'The Great Bear', color: '#f7c97e', art: '🐻',
+    cRa: 11.9, cDec: 56.0, scale: 26,
+    stars: [
+      [12.900, 55.96, 1.77, 'Alioth'],    // 0 BRIGHTEST in UMa — handle, nearest bowl
+      [11.062, 61.75, 1.79, 'Dubhe'],     // 1 top-right of bowl, pointer star
+      [13.399, 54.93, 2.23, 'Mizar'],     // 2 handle middle (famous double)
+      [11.031, 56.38, 2.37, 'Merak'],     // 3 bottom-right of bowl, pointer star
+      [13.792, 49.31, 1.85, 'Alkaid'],    // 4 handle tip
+      [11.897, 53.69, 2.44, 'Phecda'],    // 5 bottom-left of bowl
+      [12.257, 57.03, 3.31, 'Megrez'],    // 6 top-left of bowl / handle join
+    ],
+    // trace bowl then handle: Alioth→Megrez→Dubhe→Merak→Phecda→Megrez→Alioth→Mizar→Alkaid
+    sequence: [0, 6, 1, 3, 5, 6, 0, 2, 4],
+    myth: 'Zeus fell in love with Callisto and transformed her into a bear to hide her from Hera. Her son Arcas, now a hunter, nearly killed her unknowingly. Zeus swept them both into the heavens — she as Ursa Major, he as Ursa Minor.',
+    music: { title: 'Ancient Forest', mood: 'Mystical • 78 BPM' },
+    journal: 'Used the two pointer stars — Merak through Dubhe — to find north again. The Big Dipper is my compass and constant companion. Alioth, technically the brightest, anchors the handle near the bowl.'
+  },
+  // ── SCORPIUS ──────────────────────────────────────────────
+  // Antares at heart; curving tail toward Shaula/Lesath stinger
+  {
+    id: 'scorpius', name: 'Scorpius', latin: 'The Scorpion', color: '#f77e7e', art: '🦂',
+    cRa: 16.9, cDec: -30.0, scale: 24,
+    stars: [
+      [16.490, -26.43, 1.06, 'Antares'],     // 0 BRIGHTEST — red supergiant heart
+      [17.560, -37.10, 1.63, 'Shaula'],      // 1 2nd brightest — stinger
+      [16.006, -22.62, 2.56, 'Graffias'],    // 2 head/claw
+      [16.352, -25.59, 2.29, 'Dschubba'],    // 3 crown
+      [17.622, -39.03, 2.69, 'Lesath'],      // 4 stinger tip
+      [17.202, -37.10, 2.69, 'Epsilon Sco'], // 5 tail curve
+      [16.836, -34.29, 2.82, 'Girtab'],      // 6 upper tail
+    ],
+    sequence: [0, 2, 3, 0, 6, 5, 1, 4],
+    myth: 'Sent by Gaia to humble the boastful Orion, the scorpion struck where arrows could not. The gods honored its service — yet placed it opposite Orion so the two can never share the same sky.',
+    music: { title: 'Red Star Rising', mood: 'Dramatic • 96 BPM' },
+    journal: 'Antares burns red as an ember in the heart of the Scorpion. Its name means "rival of Mars." I watched it for an hour and the colour deepened as it drifted toward the horizon.'
+  },
+
+  // ── CASSIOPEIA ────────────────────────────────────────────
+  // Distinctive W/M — 5 stars in a zigzag
+  {
+    id: 'cassiopeia', name: 'Cassiopeia', latin: 'The Queen', color: '#a8f7c0', art: '👑',
+    cRa: 1.0, cDec: 60.0, scale: 16,
+    stars: [
+      [0.945,  60.72, 2.47, 'Gamma Cas'], // 0 BRIGHTEST (normally; variable) — centre peak of W
+      [0.153,  59.15, 2.27, 'Caph'],      // 1 western end of W
+      [0.675,  56.54, 2.24, 'Schedar'],   // 2 2nd star (often rivals Caph for brightest)
+      [1.430,  60.24, 2.65, 'Ruchbah'],   // 3 4th star
+      [1.906,  63.67, 3.38, 'Segin'],     // 4 eastern end of W
+    ],
+    // trace W left to right: Caph→Schedar→GammaCas→Ruchbah→Segin
+    sequence: [2, 1, 0, 3, 4],
+    myth: 'Queen Cassiopeia of Ethiopia boasted her beauty surpassed the sea nymphs — and paid eternally. Poseidon set her throne circling the pole, so she spends half the year hanging upside down, humbled by the heavens she once defied.',
+    music: { title: 'Crown of Stars', mood: 'Regal • 88 BPM' },
+    journal: 'The W of Cassiopeia is unmistakable near the zenith. She circles Polaris all year and never sets from my latitude. Gamma Cas at the centre is a variable "shell star" that occasionally flares dramatically.'
+  },
+
+  // ── LEO ───────────────────────────────────────────────────
+  // Sickle asterism (reversed question mark) = head/mane, with Denebola at tail
+  {
+    id: 'leo', name: 'Leo', latin: 'The Lion', color: '#ffd580', art: '🦁',
+    cRa: 10.7, cDec: 16.0, scale: 22,
+    stars: [
+      [10.139, 11.97, 1.36, 'Regulus'],   // 0 BRIGHTEST — base of sickle, on ecliptic
+      [11.817, 14.57, 2.14, 'Denebola'],  // 1 tail (mag 2.14)
+      [10.333, 19.84, 2.01, 'Algieba'],   // 2 mane/neck — beautiful double star
+      [11.235, 20.52, 2.56, 'Zosma'],     // 3 back
+      [10.122, 23.77, 3.44, 'Adhafera'],  // 4 top of sickle
+      [9.879,  26.01, 3.85, 'Eta Leo'],   // 5 head of sickle
+      [11.234, 15.43, 3.33, 'Chort'],     // 6 haunch
+    ],
+    // sickle: Regulus→Eta Leo→Adhafera→Algieba→Regulus, then back→tail
+    sequence: [0, 2, 4, 5, 4, 2, 3, 6, 1],
+    myth: 'Leo represents the Nemean Lion — the first of Hercules\'s twelve labors. Invulnerable to weapons, the lion was strangled bare-handed. Zeus placed it among the stars as a testament to both lion and hero.',
+    music: { title: 'Golden Mane', mood: 'Triumphant • 108 BPM' },
+    journal: 'Regulus sits almost exactly on the ecliptic — the Sun\'s path across the sky. It\'s a rapid rotator, spinning so fast its equator bulges; if it spun 16% faster it would fly apart.'
+  },
+
+  // ── LYRA ──────────────────────────────────────────────────
+  // Vega dominant; small parallelogram hangs below
+  {
+    id: 'lyra', name: 'Lyra', latin: 'The Lyre', color: '#c0f0ff', art: '🎵',
+    cRa: 18.85, cDec: 36.0, scale: 10,
+    stars: [
+      [18.615, 38.78, 0.03, 'Vega'],         // 0 BRIGHTEST in N sky (mag 0.03)
+      [18.749, 37.60, 4.59, 'Epsilon Lyr'],  // 1 double-double
+      [18.982, 32.69, 3.25, 'Gamma Lyr'],    // 2 bottom of lyre body
+      [18.834, 33.36, 4.30, 'Delta Lyr'],    // 3 lower-left of body
+      [18.746, 36.90, 4.36, 'Zeta Lyr'],     // 4 upper-left of body
+    ],
+    sequence: [0, 1, 2, 3, 4, 1],
+    myth: 'Orpheus played the lyre given by Apollo so beautifully that rivers stopped to listen and stones wept. After his death, the Muses placed his lyre among the stars so its music would never be silenced.',
+    music: { title: 'Song of Orpheus', mood: 'Ethereal • 64 BPM' },
+    journal: 'Vega blazes at magnitude 0.03 — one of the closest bright stars at only 25 light-years. In 12,000 years, Earth\'s wobble will point the north pole at Vega, making it the new pole star.'
+  },
+
+  // ── CYGNUS / NORTHERN CROSS ───────────────────────────────
+  // Deneb at top of cross; Albireo at bottom (beak); arms left-right
+  {
+    id: 'cygnus', name: 'Cygnus', latin: 'The Swan', color: '#b8d8ff', art: '🦢',
+    cRa: 20.5, cDec: 42.0, scale: 22,
+    stars: [
+      [20.690, 45.28, 1.25, 'Deneb'],     // 0 BRIGHTEST — tail, one of most luminous known stars
+      [20.370, 40.26, 2.23, 'Sadr'],      // 1 centre of cross / chest
+      [19.512, 27.96, 3.09, 'Albireo'],   // 2 beak — famous amber+sapphire double
+      [19.749, 45.13, 2.87, 'Delta Cyg'], // 3 left wing
+      [21.216, 38.05, 2.48, 'Gienah'],    // 4 right wing
+    ],
+    // trace cross: Deneb→Sadr→Albireo (spine), then wing tips through Sadr
+    sequence: [0, 1, 2, 1, 3, 1, 4],
+    myth: 'Zeus took the form of a swan to visit Leda. Their union produced Helen of Troy, whose beauty launched a thousand ships. Some say the swan in the stars is Zeus himself, still wearing his disguise.',
+    music: { title: 'Swan Lake (Celestial)', mood: 'Graceful • 72 BPM' },
+    journal: 'Albireo at Cygnus\'s beak is a double star — one amber, one sapphire — visible in any small telescope. The most beautiful colour-contrast pair in the northern sky. Deneb is so luminous it would cast shadows if moved to Vega\'s distance.'
+  },
+
+  // ── AQUILA ────────────────────────────────────────────────
+  // Altair flanked N-S by Tarazed and Alshain (nearly collinear)
+  {
+    id: 'aquila', name: 'Aquila', latin: 'The Eagle', color: '#ffe0a0', art: '🦅',
+    cRa: 19.6, cDec: 4.0, scale: 18,
+    stars: [
+      [19.846,  8.87, 0.77, 'Altair'],      // 0 BRIGHTEST — Summer Triangle, only 17 ly away
+      [19.771, 10.61, 2.72, 'Tarazed'],     // 1 north of Altair
+      [19.922,  6.41, 3.71, 'Alshain'],     // 2 south of Altair
+      [19.424,  3.12, 3.36, 'Theta Aql'],   // 3 body
+      [19.090,  0.51, 3.44, 'Lambda Aql'],  // 4 southern tail
+    ],
+    sequence: [0, 1, 0, 2, 0, 3, 4],
+    myth: 'The eagle was Zeus\'s loyal herald, carrying his thunderbolts across the heavens. It also carried Ganymede, the beautiful Trojan youth, to Olympus to serve as cup-bearer to the gods.',
+    music: { title: 'Thunderbearer', mood: 'Powerful • 116 BPM' },
+    journal: 'Altair is only 17 light-years away — one of the closest bright stars. It spins so fast its equator bulges noticeably; its polar diameter is 20% smaller than its equatorial. On a clear night it feels intimate, like a nearby lantern.'
+  },
+
+  // ── GEMINI ────────────────────────────────────────────────
+  // Two parallel lines of stars: Pollux/Castor at top, feet at bottom
+  {
+    id: 'gemini', name: 'Gemini', latin: 'The Twins', color: '#d0f4de', art: '♊',
+    cRa: 7.2, cDec: 24.0, scale: 20,
+    stars: [
+      [7.755, 28.03, 1.14, 'Pollux'],    // 0 BRIGHTEST (mag 1.14) — orange giant, Castor\'s twin
+      [7.577, 31.89, 1.58, 'Castor'],    // 1 mag 1.58 — sextuple star system
+      [6.629, 16.40, 1.93, 'Alhena'],    // 2 foot of Pollux line
+      [7.069, 20.57, 3.53, 'Wasat'],     // 3 mid-body Pollux line
+      [6.383, 22.51, 3.06, 'Mebsuda'],   // 4 knee of Castor line
+      [6.248, 22.51, 3.79, 'Propus'],    // 5 foot of Castor line
+    ],
+    // trace: Pollux head → body → foot; Castor head → knee → foot
+    sequence: [0, 3, 2, 0, 1, 4, 5],
+    myth: 'Castor and Pollux were inseparable brothers — one mortal, one divine. When Castor died, Pollux begged Zeus to let him share his immortality. Zeus honored their bond by placing them together in the sky forever.',
+    music: { title: 'Twin Stars', mood: 'Harmonious • 84 BPM' },
+    journal: 'Pollux is actually the brighter twin despite being Beta rather than Alpha. Castor is a sextuple star system — six suns gravitationally bound together appearing as one point of light to the naked eye.'
+  },
+
+  // ── TAURUS ────────────────────────────────────────────────
+  // V-shaped Hyades form the bull\'s face; Aldebaran is the red eye; horns extend up
+  {
+    id: 'taurus', name: 'Taurus', latin: 'The Bull', color: '#ffcba0', art: '🐂',
+    cRa: 4.7, cDec: 16.0, scale: 18,
+    stars: [
+      [4.599,  16.51, 0.87, 'Aldebaran'],   // 0 BRIGHTEST — red giant eye of the bull
+      [5.438,  21.14, 2.97, 'Zeta Tau'],    // 1 southern horn tip
+      [5.627,  28.61, 1.65, 'Elnath'],      // 2 northern horn tip (shared with Auriga)
+      [4.477,  15.62, 3.65, 'Theta Tau'],   // 3 Hyades V tip
+      [4.330,  15.96, 3.85, 'Gamma Tau'],   // 4 Hyades V far tip
+      [4.382,  17.54, 3.76, 'Delta Tau'],   // 5 Hyades upper
+      [4.477,  19.18, 3.54, 'Epsilon Tau'], // 6 Hyades far upper
+    ],
+    sequence: [0, 3, 4, 5, 6, 5, 0, 1, 2],
+    myth: 'Zeus transformed into a magnificent white bull to carry Europa, princess of Phoenicia, across the sea to Crete. In her memory — or perhaps to preserve his disguise — he placed the bull among the stars.',
+    music: { title: 'Red Eye of the Bull', mood: 'Brooding • 92 BPM' },
+    journal: 'Aldebaran glows orange-red, a K-type giant 65 light-years away. The Hyades cluster behind it forms the bull\'s face — the nearest open cluster to Earth at just 153 light-years.'
+  },
+
+  // ── VIRGO ─────────────────────────────────────────────────
+  // Spica dominant; a sprawling Y-shape
+  {
+    id: 'virgo', name: 'Virgo', latin: 'The Maiden', color: '#ffc8e8', art: '🌾',
+    cRa: 13.3, cDec: -3.0, scale: 22,
+    stars: [
+      [13.420, -11.16, 0.98, 'Spica'],    // 0 BRIGHTEST — blue-white binary, on ecliptic
+      [12.694,  -1.45, 2.74, 'Porrima'],  // 1 beautiful equal double star
+      [12.926,   3.40, 3.38, 'Auva'],     // 2 upper body
+      [13.036,  -5.54, 2.83, 'Heze'],     // 3 lower body
+      [13.578,   0.60, 3.61, 'Zaniah'],   // 4 wing
+      [14.266,  -6.00, 3.89, 'Syrma'],    // 5 foot
+    ],
+    sequence: [0, 3, 1, 2, 1, 4, 3, 5],
+    myth: 'Virgo is Demeter, goddess of harvest, or her daughter Persephone. When Persephone descends to the underworld each autumn, Demeter grieves and the earth grows cold. Her return each spring brings flowers and grain.',
+    music: { title: 'Harvest Moon', mood: 'Gentle • 70 BPM' },
+    journal: 'Spica is a binary star so close the two suns are egg-shaped, pulled by each other\'s gravity. It was Hipparchus\'s observations of Spica against the vernal equinox that led to the discovery of the precession of the equinoxes.'
+  },
+
+  // ── PERSEUS ───────────────────────────────────────────────
+  {
+    id: 'perseus', name: 'Perseus', latin: 'The Hero', color: '#e0c8ff', art: '⚔️',
+    cRa: 3.4, cDec: 45.0, scale: 20,
+    stars: [
+      [3.405, 49.86, 1.79, 'Mirfak'],      // 0 BRIGHTEST — yellow supergiant
+      [3.136, 40.96, 2.12, 'Algol'],       // 1 "demon star" eclipsing binary
+      [3.715, 47.79, 3.01, 'Delta Per'],   // 2
+      [3.964, 40.01, 2.90, 'Epsilon Per'], // 3
+      [2.844, 55.90, 3.77, 'Gamma Per'],   // 4
+      [3.079, 38.84, 3.84, 'Rho Per'],     // 5
+    ],
+    sequence: [0, 4, 2, 0, 1, 5, 3],
+    myth: 'Perseus slew Medusa — whose gaze turned men to stone — by using his polished shield as a mirror. Riding Pegasus, he rescued Andromeda from the sea monster Cetus and made her his bride.',
+    music: { title: 'Gorgon Slayer', mood: 'Tense • 104 BPM' },
+    journal: 'Algol — "the demon" — is a binary eclipsing pair that dims every 2.87 days as the darker companion passes in front. Ancient astronomers noticed the blinking and named it the ghoul. It winks at you if you watch long enough.'
+  },
+
+  // ── ANDROMEDA ─────────────────────────────────────────────
+  {
+    id: 'andromeda', name: 'Andromeda', latin: 'The Princess', color: '#ffd0f8', art: '🌌',
+    cRa: 1.0, cDec: 37.0, scale: 18,
+    stars: [
+      [0.140, 29.09, 2.06, 'Alpheratz'],  // 0 BRIGHTEST — also corner of Pegasus Square
+      [1.162, 35.62, 2.07, 'Mirach'],     // 1 red giant waist
+      [2.065, 42.33, 2.10, 'Almach'],     // 2 triple star at far end
+      [0.655, 30.86, 3.27, 'Delta And'],  // 3
+      [1.633, 41.41, 3.57, 'Mu And'],     // 4
+    ],
+    sequence: [0, 3, 1, 4, 2],
+    myth: 'Andromeda was chained to a cliff as sacrifice to the monster Cetus — punishment for her mother Cassiopeia\'s vanity. Perseus arrived at the last moment, turned the creature to stone with Medusa\'s head, and claimed her as his bride.',
+    music: { title: 'Chained Princess', mood: 'Romantic • 76 BPM' },
+    journal: 'The Andromeda Galaxy — M31 — is the most distant object visible to the naked eye at 2.5 million light-years. The faint smudge near Mirach predates humanity. Looking at it is looking back in time.'
+  },
+
+  // ── CANIS MAJOR ───────────────────────────────────────────
+  {
+    id: 'canis_major', name: 'Canis Major', latin: 'The Great Dog', color: '#fff0c0', art: '🐕',
+    cRa: 6.8, cDec: -22.0, scale: 18,
+    stars: [
+      [6.753, -16.72, -1.46, 'Sirius'],   // 0 BRIGHTEST star in entire night sky (mag -1.46)
+      [6.378, -17.96,  1.98, 'Mirzam'],   // 1 herald of Sirius
+      [6.977, -28.97,  1.50, 'Adhara'],   // 2 2nd brightest in CMa
+      [7.140, -26.39,  1.83, 'Wezen'],    // 3 yellow supergiant
+      [7.402, -29.30,  2.45, 'Aludra'],   // 4 tail tip
+    ],
+    sequence: [0, 1, 0, 2, 3, 4],
+    myth: 'Canis Major is Orion\'s faithful hunting dog, following him eternally across the sky. It may also represent Laelaps — the hound so fast it could outrun any prey — until Zeus froze both the inescapable hound and the uncatchable fox in stone to resolve the paradox.',
+    music: { title: 'Dog Star', mood: 'Bright • 118 BPM' },
+    journal: 'Sirius blazes at magnitude -1.46 — overwhelmingly the brightest star in the night sky. It\'s only 8.6 light-years away. The light I see tonight left that star 8 years ago. I was still in school then.'
+  },
+
+  // ── BOÖTES ────────────────────────────────────────────────
+  // Kite shape; Arcturus dominates
+  {
+    id: 'bootes', name: 'Boötes', latin: 'The Herdsman', color: '#ffb870', art: '🌿',
+    cRa: 14.5, cDec: 28.0, scale: 22,
+    stars: [
+      [14.261, 19.19, -0.05, 'Arcturus'],    // 0 BRIGHTEST in N hemisphere (mag -0.05)
+      [14.530,  30.37, 2.68, 'Nekkar'],      // 1 top of kite
+      [14.748,  27.07, 3.49, 'Seginus'],     // 2 upper right of kite
+      [14.686,  13.73, 2.37, 'Izar'],        // 3 lower — beautiful double "Pulcherrima"
+      [13.911,  18.40, 2.68, 'Muphrid'],     // 4 close companion to Arcturus
+      [14.534,  38.31, 3.58, 'Theta Boo'],   // 5 top tip
+    ],
+    sequence: [0, 4, 0, 3, 0, 2, 1, 5],
+    myth: 'Boötes is the herdsman who invented the plow and was honored by Demeter — and by Zeus, who placed him in the sky. He eternally guards Ursa Major, driving the bear around the pole.',
+    music: { title: 'Shepherd\'s Arc', mood: 'Folk • 80 BPM' },
+    journal: 'Arcturus is the fourth-brightest star in the sky and the brightest in the northern hemisphere — an orange giant 36 light-years away. Find it by following the arc of the Big Dipper\'s handle: "Arc to Arcturus."'
+  },
+
+  // ── HERCULES ──────────────────────────────────────────────
+  // Distinctive Keystone asterism in the torso; M13 cluster sits on edge
+  {
+    id: 'hercules', name: 'Hercules', latin: 'The Hero', color: '#f0b880', art: '💪',
+    cRa: 17.2, cDec: 30.0, scale: 22,
+    stars: [
+      [16.503, 21.49, 2.77, 'Kornephoros'],  // 0 BRIGHTEST — right shoulder/knee
+      [17.244, 36.81, 3.16, 'Pi Her'],       // 1 Keystone top-right
+      [17.006, 33.10, 3.86, 'Epsilon Her'],  // 2 Keystone top-left
+      [17.392, 37.15, 3.75, 'Eta Her'],      // 3 Keystone bottom-right (M13 nearby)
+      [17.005, 30.93, 3.16, 'Zeta Her'],     // 4 Keystone bottom-left
+      [16.688, 31.60, 2.81, 'Beta Her'],     // 5 left shoulder (2nd brightest)
+    ],
+    // Keystone: Pi Her, Eta Her, Zeta Her, Epsilon Her
+    sequence: [0, 5, 2, 1, 3, 4, 2],
+    myth: 'The greatest hero of Greece, Hercules completed twelve impossible labors as penance for a moment of madness. Honored by all of Olympus upon his death, he was made immortal and placed among the stars.',
+    music: { title: 'Twelve Labors', mood: 'Epic • 132 BPM' },
+    journal: 'The Hercules Cluster — M13 — sits on the edge of the Keystone asterism. Half a million stars in a sphere 25,000 light-years away. Visible on moonless nights as a faint cotton smudge just touching the Keystone.'
+  },
+
+  // ── AQUARIUS ──────────────────────────────────────────────
+  {
+    id: 'aquarius', name: 'Aquarius', latin: 'The Water-Bearer', color: '#90e0ff', art: '💧',
+    cRa: 22.0, cDec: -12.0, scale: 22,
+    stars: [
+      [21.526, -5.57,  2.91, 'Sadalsuud'],   // 0 BRIGHTEST — yellow supergiant
+      [22.097, -0.32,  2.95, 'Sadalmelik'],  // 1
+      [22.361, -1.39,  3.85, 'Sadachbia'],   // 2 water jar asterism
+      [20.794, -9.50,  3.69, 'Albali'],      // 3
+      [22.877, -7.58,  3.66, 'Eta Aqr'],     // 4
+      [22.826,-15.82,  4.16, 'Theta Aqr'],   // 5
+    ],
+    sequence: [0, 1, 2, 1, 0, 3, 4, 5],
+    myth: 'Aquarius was Ganymede, cup-bearer to the gods, endlessly pouring the waters of knowledge and life. Some ancient cultures saw him as the source of the great floods that shaped the ancient world.',
+    music: { title: 'Flowing Waters', mood: 'Serene • 66 BPM' },
+    journal: 'Aquarius contains the Helix Nebula — the planetary nebula known as the "Eye of God." A dying star\'s last exhalation, glowing like a cosmic iris 650 light-years away. The largest apparent planetary nebula in the sky.'
+  },
+
+  // ── DRACO ─────────────────────────────────────────────────
+  // Long winding constellation; Eltanin is the dragon\'s eye (brightest)
+  {
+    id: 'draco', name: 'Draco', latin: 'The Dragon', color: '#80ffb0', art: '🐉',
+    cRa: 15.0, cDec: 62.0, scale: 32,
+    stars: [
+      [17.944, 51.49, 2.23, 'Eltanin'],   // 0 BRIGHTEST — the dragon\'s eye
+      [17.507, 52.30, 2.79, 'Rastaban'],  // 1 other eye
+      [17.147, 65.71, 3.29, 'Grumium'],   // 2 head
+      [15.415, 58.97, 3.65, 'Chi Dra'],   // 3 neck
+      [14.073, 64.38, 3.67, 'Iota Dra'],  // 4 upper body
+      [11.523, 69.33, 3.84, 'Thuban'],    // 5 former pole star — in tail
+    ],
+    sequence: [0, 1, 2, 3, 4, 5],
+    myth: 'The dragon Ladon never slept, endlessly guarding the golden apples of the Hesperides — Hercules\'s eleventh labor. After Hercules slew it, Hera honored the loyal guardian by placing it in the heavens.',
+    music: { title: 'Winding Dragon', mood: 'Mysterious • 86 BPM' },
+    journal: 'Thuban, deep in Draco\'s winding body, was the pole star 4,000 years ago when the pyramids were built. The Egyptians aligned shafts toward it. Earth\'s slow axial wobble has since moved the pole toward Polaris.'
+  },
+
+  // ── CORONA BOREALIS ───────────────────────────────────────
+  // Beautiful tight arc of 6 stars — the jewelled crown
+  {
+    id: 'corona_borealis', name: 'Corona Borealis', latin: 'The Northern Crown', color: '#ffd0a0', art: '✨',
+    cRa: 15.85, cDec: 30.0, scale: 10,
+    stars: [
+      [15.578, 26.71, 2.23, 'Alphecca'],    // 0 BRIGHTEST — the jewel of the crown
+      [16.024, 29.85, 3.66, 'Nusakan'],     // 1
+      [15.695, 29.11, 3.66, 'Beta CrB'],    // 2 (also named Nusakan sometimes)
+      [15.712, 26.30, 3.81, 'Gamma CrB'],   // 3
+      [15.827, 26.07, 4.63, 'Delta CrB'],   // 4
+      [15.960, 26.88, 4.14, 'Epsilon CrB'], // 5
+    ],
+    sequence: [5, 4, 3, 0, 2, 1],
+    myth: 'The crown was a wedding gift from Dionysus to Ariadne, the princess who helped Theseus escape the Minotaur\'s labyrinth with a thread. When Ariadne died, Dionysus threw the crown into the sky, where it blazes forever.',
+    music: { title: 'Jeweled Crown', mood: 'Delicate • 74 BPM' },
+    journal: 'A perfect arc of six stars — the most elegant small constellation in the sky. A nova recurs here (T CrB) and is expected to briefly rival Polaris in brightness some time in the coming years.'
+  },
+
+  // ── PISCES ────────────────────────────────────────────────
+  {
+    id: 'pisces', name: 'Pisces', latin: 'The Fish', color: '#a0d8ff', art: '🐟',
+    cRa: 1.0, cDec: 13.0, scale: 22,
+    stars: [
+      [1.756,  9.16, 3.62, 'Eta Psc'],    // 0 BRIGHTEST in Pisces
+      [1.325, 15.35, 4.67, 'Lambda Psc'], // 1
+      [1.985,  2.76, 4.49, 'Omega Psc'],  // 2
+      [0.321, 27.26, 4.43, 'Xi Psc'],     // 3
+      [0.812,  7.58, 4.53, 'Iota Psc'],   // 4
+    ],
+    sequence: [0, 1, 3, 1, 0, 4, 2],
+    myth: 'Aphrodite and Eros, fleeing the monster Typhon, leapt into the Euphrates River and transformed into fish. To avoid losing each other in the depths, they tied themselves together — the cord of stars that links the two fish.',
+    music: { title: 'Silver Stream', mood: 'Flowing • 60 BPM' },
+    journal: 'Pisces is faint but the vernal equinox currently lies within it — where the Sun crosses the equator each spring. We are still astronomically in the Age of Pisces, slowly yielding to Aquarius.'
+  },
+
+  // ── SAGITTARIUS ───────────────────────────────────────────
+  // The Teapot asterism; points toward galactic centre
+  {
+    id: 'sagittarius', name: 'Sagittarius', latin: 'The Archer', color: '#ffcc88', art: '🏹',
+    cRa: 18.6, cDec: -28.0, scale: 22,
+    stars: [
+      [18.402, -34.38, 1.79, 'Kaus Australis'], // 0 BRIGHTEST — southern bow (Epsilon Sgr)
+      [18.921, -26.30, 2.02, 'Nunki'],           // 1 2nd brightest (Sigma Sgr)
+      [18.228, -25.42, 2.60, 'Kaus Media'],      // 2 middle of bow (Delta Sgr)
+      [18.097, -21.06, 2.81, 'Kaus Borealis'],   // 3 northern bow (Lambda Sgr)
+      [18.293, -29.88, 2.89, 'Ascella'],          // 4 teapot handle (Zeta Sgr)
+      [18.462, -26.99, 2.70, 'Phi Sgr'],          // 5 body
+      [19.043, -29.88, 3.17, 'Tau Sgr'],          // 6 teapot spout direction
+    ],
+    sequence: [0, 2, 3, 2, 0, 4, 1, 5, 0, 6],
+    myth: 'Sagittarius is the centaur Chiron or Crotus, drawing his bow toward Scorpius. He points his arrow at the heart of the Scorpion — keeping eternal watch. The Teapot asterism appears to "steam" toward the dense heart of the Milky Way.',
+    music: { title: 'Galactic Centre', mood: 'Cosmic • 90 BPM' },
+    journal: 'Sagittarius points toward the centre of our galaxy — the Milky Way is thickest here, a dense river of light. On a clear dark night, the steam rising from the Teapot spout is the core of the galaxy itself.'
+  },
+
+];
+
+// ─── State ──────────────────────────────────────────────────
+const SKY_W = () => window.innerWidth - 320;
+const SKY_H = () => window.innerHeight;
+
+let allStars = [];
+let playing = false;
+let currentConstellation = null;
+let currentProgress = new Set();
+let completedInCycle = new Set();
+let shuffledQueue = [];
+let totalFound = 0;
+let feedbackTimer = null;
+
+// ─── Shuffle helper ──────────────────────────────────────────
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function buildQueue() {
+  shuffledQueue = shuffle(ALL_CONSTELLATIONS.map(c => c.id));
+  completedInCycle.clear();
+}
+
+// ─── Game Start ──────────────────────────────────────────────
+function startGame() {
+  document.getElementById('intro-screen').style.display = 'none';
+  buildQueue();
+  loadConstellation(shuffledQueue[0]);
+  initBackgroundStars();
+}
+
+function initBackgroundStars() {
+  const sky = document.getElementById('sky');
+  // Only add background twinkle stars once
+  for (let i = 0; i < 180; i++) {
+    const s = document.createElement('div');
+    const sz = Math.random() * 1.4 + 0.4;
+    const x = Math.random() * 100;
+    const y = Math.random() * 100;
+    const delay = Math.random() * 5;
+    const dur = 2 + Math.random() * 4;
+    const bright = Math.random();
+    const col = bright > 0.8 ? '#fff' : bright > 0.5 ? '#ddeeff' : '#aabbdd';
+    s.style.cssText = `width:${sz}px;height:${sz}px;background:${col};left:${x}%;top:${y}%;position:absolute;border-radius:50%;opacity:${0.25+bright*0.45};animation:twinkle ${dur}s ${delay}s ease-in-out infinite;pointer-events:none;`;
+    sky.appendChild(s);
+  }
+}
+
+// ─── Load one constellation ──────────────────────────────────
+function loadConstellation(id) {
+  currentConstellation = ALL_CONSTELLATIONS.find(c => c.id === id);
+  currentProgress = new Set();
+  playing = false;
+
+  // Remove old constellation star elements
+  allStars.forEach(s => s.el.remove());
+  allStars = [];
+
+  // Clear canvas
+  const canvas = document.getElementById('constellation-lines');
+  canvas.width = SKY_W();
+  canvas.height = SKY_H();
+  canvas.style.width = SKY_W() + 'px';
+  canvas.style.height = SKY_H() + 'px';
+  canvas.getContext('2d').clearRect(0, 0, SKY_W(), SKY_H());
+
+  const sky = document.getElementById('sky');
+  const c = currentConstellation;
+  const startIdx = c.sequence[0];
+
+  c.stars.forEach((starData, idx) => {
+    const [raH, decDeg, mag, name] = starData;
+    const pos = starToScreenXY(raH, decDeg, c.cRa, c.cDec, c.scale);
+    const sz = magToSize(mag);
+
+    const el = document.createElement('div');
+    el.className = 'star';
+    el.style.cssText = `
+      width:${sz*2+4}px; height:${sz*2+4}px;
+      left:${pos.x-(sz+2)}px; top:${pos.y-(sz+2)}px;
+      background:white;
+      box-shadow: 0 0 ${sz*2}px ${sz}px rgba(200,200,255,0.35);
+      transform:scale(1);
+    `;
+    el.dataset.idx = idx;
+    el.title = name;
+    if (idx === startIdx) el.classList.add('start-hint');
+    el.addEventListener('click', () => onStarClick(idx, el));
+    sky.appendChild(el);
+    allStars.push({ el, idx, data: starData, cx: pos.x, cy: pos.y });
+  });
+
+  document.getElementById('panel-title').textContent = 'Night Sky';
+  document.getElementById('panel-sub').textContent = `★ ${c.name}`;
+
+  const startName = c.stars[startIdx][3];
+  const uniqueSeq = [...new Set(c.sequence)];
+  document.getElementById('panel-content').innerHTML = `
+    <p class="hint">Trace <strong style="color:rgba(220,210,255,0.85)">${c.name}</strong> — start from <strong style="color:rgba(255,255,180,0.85)">${startName}</strong>, the brightest star.</p>
+    <div class="section-label" style="margin-top:16px">Star sequence</div>
+    <div class="star-list">
+      ${uniqueSeq.map(si => {
+        const star = c.stars[si];
+        return `<div class="star-item" id="sl-${si}">
+          <div class="star-dot" style="background:${c.color};opacity:0.5"></div>
+          <span>${star[3]}</span>
+          <span style="margin-left:auto;opacity:0.35;font-size:11px">mag ${Number(star[2]).toFixed(2)}</span>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+// ─── Star click handler ──────────────────────────────────────
+function onStarClick(idx, el) {
+  const c = currentConstellation;
+  if (!c) return;
+  if (completedInCycle.has(c.id) && currentProgress.size === c.sequence.length) return;
+
+  const nextExpected = c.sequence[currentProgress.size];
+
+  if (idx !== nextExpected) {
+    el.classList.remove('shake');
+    void el.offsetWidth;
+    el.classList.add('shake');
+    setTimeout(() => el.classList.remove('shake'), 400);
+
+    if (currentProgress.size === 0) {
+      const brightName = c.stars[c.sequence[0]][3];
+      showFeedback(`✦ Start from ${brightName} — the brightest star`);
+    } else {
+      const expectedName = c.stars[nextExpected][3];
+      showFeedback(`Click ${expectedName} next — stay in sequence`);
+    }
+    return;
+  }
+
+  // Correct
+  const seqPos = currentProgress.size;
+  currentProgress.add(seqPos);
+
+  el.classList.remove('start-hint');
+  el.classList.add('connected', 'pulse');
+  el.style.boxShadow = `0 0 14px 6px ${c.color}`;
+
+  // Highlight in panel list
+  const sl = document.getElementById(`sl-${idx}`);
+  if (sl) sl.style.color = 'rgba(255,255,180,0.9)';
+
+  if (seqPos > 0) {
+    const prevStarIdx = c.sequence[seqPos - 1];
+    const prevStar = allStars.find(s => s.idx === prevStarIdx);
+    const currStar = allStars.find(s => s.idx === idx);
+    if (prevStar && currStar) drawLine(prevStar.cx, prevStar.cy, currStar.cx, currStar.cy, c.color);
+  }
+
+  if (currentProgress.size === c.sequence.length) {
+    setTimeout(() => unlockConstellation(), 400);
+  }
+}
+
+// ─── Feedback banner ─────────────────────────────────────────
+function showFeedback(msg) {
+  const banner = document.getElementById('feedback-banner');
+  banner.textContent = msg;
+  banner.classList.add('show');
+  clearTimeout(feedbackTimer);
+  feedbackTimer = setTimeout(() => {
+    banner.classList.remove('show');
+  }, 2400);
+}
+
+// ─── Draw line ───────────────────────────────────────────────
+function drawLine(x1, y1, x2, y2, color) {
+  const ctx = document.getElementById('constellation-lines').getContext('2d');
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.55;
+  ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2);
+  ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.globalAlpha = 0.08;
+  ctx.stroke(); ctx.globalAlpha = 1;
+}
+
+// ─── Unlock ──────────────────────────────────────────────────
+function unlockConstellation() {
+  const c = currentConstellation;
+  completedInCycle.add(c.id);
+  totalFound++;
+
+  allStars.forEach(s => {
+    s.el.style.boxShadow = `0 0 20px 8px ${c.color}, 0 0 40px 15px ${c.color}40`;
+    s.el.classList.remove('pulse');
+  });
+
+  showUnlockedPanel(c);
+}
+
+function showUnlockedPanel(c) {
+  document.getElementById('panel-title').textContent = c.name;
+  document.getElementById('panel-sub').textContent = c.latin;
+
+  const bars = [14,8,12,6,14,10,7,13,9].map((h,i) =>
+    `<div class="bar" style="height:${h}px;animation:barAnim ${0.4+i*0.15}s ${i*0.08}s ease-in-out infinite"></div>`
+  ).join('');
+
+  const pct = (completedInCycle.size / ALL_CONSTELLATIONS.length * 100).toFixed(0);
+
+  document.getElementById('panel-content').innerHTML = `
+    <div class="constellation-card">
+      <div class="card-art">${c.art}</div>
+      <div class="progress-ring">
+        <div class="progress-fill"><div class="progress-inner" style="width:${pct}%"></div></div>
+        <div class="progress-label">${completedInCycle.size} of ${ALL_CONSTELLATIONS.length} found this cycle</div>
+      </div>
+      <div class="section-label">Mythology</div>
+      <div class="myth-text">${c.myth}</div>
+      <div class="section-label">Music</div>
+      <div class="music-player">
+        <button class="play-btn" id="playBtn" onclick="togglePlay(this)">${playing ? '⏸' : '▶'}</button>
+        <div class="music-info">
+          <div class="music-title">${c.music.title}</div>
+          <div class="music-mood">${c.music.mood}</div>
+        </div>
+        <div class="music-bars" id="mbars" style="opacity:${playing?1:0}">${bars}</div>
+      </div>
+      <div class="section-label">Explorer's Journal</div>
+      <div class="journal-entry">
+        <div class="journal-date">Field notes • ${new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}</div>
+        <div class="journal-text">${c.journal}</div>
+      </div>
+      <button class="next-btn" onclick="nextConstellation()">Next constellation ›</button>
+    </div>
+  `;
+}
+
+// ─── Next constellation ──────────────────────────────────────
+function nextConstellation() {
+  // Full cycle done — reshuffle and start fresh
+  if (completedInCycle.size >= ALL_CONSTELLATIONS.length) {
+    buildQueue();
+    loadConstellation(shuffledQueue[0]);
+    return;
+  }
+
+  // Find next entry in shuffled queue after current, skipping completed ones
+  const currentId = currentConstellation ? currentConstellation.id : null;
+  const currentPos = shuffledQueue.indexOf(currentId);
+  let next = null;
+  for (let i = 1; i <= shuffledQueue.length; i++) {
+    const candidate = shuffledQueue[(currentPos + i) % shuffledQueue.length];
+    if (!completedInCycle.has(candidate)) {
+      next = candidate;
+      break;
+    }
+  }
+  if (!next) { buildQueue(); next = shuffledQueue[0]; }
+  loadConstellation(next);
+}
+
+// ─── Toggle music ────────────────────────────────────────────
+function togglePlay(btn) {
+  playing = !playing;
+  btn.textContent = playing ? '⏸' : '▶';
+  const bars = document.getElementById('mbars');
+  if (bars) bars.style.opacity = playing ? '1' : '0';
+}
+
+// ─── Reset — clear progress on current constellation only ────
+function resetGame() {
+  if (!currentConstellation) return;
+  loadConstellation(currentConstellation.id);
+}
+
+// ─── Resize ──────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  if (!currentConstellation) return;
+  allStars.forEach(s => s.el.remove());
+  allStars = [];
+
+  const canvas = document.getElementById('constellation-lines');
+  canvas.width = SKY_W(); canvas.height = SKY_H();
+  canvas.style.width = SKY_W() + 'px'; canvas.style.height = SKY_H() + 'px';
+  canvas.getContext('2d').clearRect(0, 0, SKY_W(), SKY_H());
+
+  const sky = document.getElementById('sky');
+  const c = currentConstellation;
+  const isComplete = currentProgress.size === c.sequence.length;
+  const startIdx = c.sequence[0];
+  const doneStarIndices = new Set([...Array(currentProgress.size).keys()].map(i => c.sequence[i]));
+
+  c.stars.forEach((starData, idx) => {
+    const [raH, decDeg, mag, name] = starData;
+    const pos = starToScreenXY(raH, decDeg, c.cRa, c.cDec, c.scale);
+    const sz = magToSize(mag);
+    const el = document.createElement('div');
+    el.className = 'star';
+    el.style.cssText = `width:${sz*2+4}px;height:${sz*2+4}px;left:${pos.x-(sz+2)}px;top:${pos.y-(sz+2)}px;background:white;box-shadow:0 0 ${sz*2}px ${sz}px rgba(200,200,255,0.35);transform:scale(1);`;
+    el.dataset.idx = idx;
+    el.title = name;
+    if (doneStarIndices.has(idx)) {
+      el.classList.add('connected');
+      el.style.boxShadow = isComplete
+        ? `0 0 20px 8px ${c.color}, 0 0 40px 15px ${c.color}40`
+        : `0 0 14px 6px ${c.color}`;
+    } else if (idx === startIdx && !isComplete) {
+      el.classList.add('start-hint');
+    }
+    el.addEventListener('click', () => onStarClick(idx, el));
+    sky.appendChild(el);
+    allStars.push({ el, idx, data: starData, cx: pos.x, cy: pos.y });
+  });
+
+  for (let i = 1; i < currentProgress.size; i++) {
+    const a = allStars.find(s => s.idx === c.sequence[i-1]);
+    const b = allStars.find(s => s.idx === c.sequence[i]);
+    if (a && b) drawLine(a.cx, a.cy, b.cx, b.cy, c.color);
+  }
+});
+</script>
+</body>
+</html>
